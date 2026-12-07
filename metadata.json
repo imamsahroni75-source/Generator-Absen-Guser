@@ -1,0 +1,6 @@
+{
+  "name": "Generator Laporan Kehadiran Guru",
+  "description": "Buat dan ekspor laporan kehadiran bulanan untuk 10 guru sekaligus dengan variasi menit dan detik alami sesuai format standar madrasah.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
