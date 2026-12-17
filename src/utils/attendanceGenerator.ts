@@ -1,5 +1,6 @@
 import {
   AttendanceRow,
+  HolidayRange,
   ReportConfig,
   TeacherProfile,
   TeacherReport,
@@ -98,6 +99,11 @@ export const DEFAULT_WORK_SHIFTS = [
 export const DEFAULT_CONFIG: ReportConfig = {
   startDate: '2026-01-01',
   endDate: '2026-01-31',
+  holidaysEnabled: true,
+  holidayRanges: [
+    { id: 'hol-default-1', startDate: '2026-01-01', endDate: '2026-01-03' },
+    { id: 'hol-default-2', startDate: '2026-01-16', endDate: '2026-01-16' },
+  ],
   holidays: ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-16'],
   schedules: {
     0: { enabled: false, start: '07:00', end: '14:30' }, // Minggu
@@ -176,6 +182,97 @@ interface WorkingDayEntry {
   start: string;
   end: string;
   note: string;
+  isOverride: boolean;
+}
+
+export function getInstitutionEnabledDays(config: ReportConfig): number[] {
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  return order.filter((dow) => Boolean(config.schedules[dow]?.enabled));
+}
+
+export function getTeacherWorkDays(
+  teacher: TeacherProfile,
+  config: ReportConfig
+): number[] {
+  const enabled = getInstitutionEnabledDays(config);
+  if (!Array.isArray(teacher.workDays) || teacher.workDays.length === 0) {
+    return enabled;
+  }
+  const enabledSet = new Set(enabled);
+  const filtered = teacher.workDays.filter((d) => enabledSet.has(d));
+  return filtered.length > 0 ? filtered : enabled;
+}
+
+export function expandHolidayRangesToDates(ranges: HolidayRange[]): string[] {
+  const dateSet = new Set<string>();
+  for (const range of ranges) {
+    if (!range.startDate) continue;
+    const rawStart = range.startDate;
+    const rawEnd = range.endDate || range.startDate;
+    const [startIso, endIso] =
+      rawStart <= rawEnd ? [rawStart, rawEnd] : [rawEnd, rawStart];
+
+    const start = new Date(`${startIso}T00:00:00`);
+    const end = new Date(`${endIso}T00:00:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue;
+
+    const cur = new Date(start);
+    let guard = 0;
+    while (cur <= end && guard < 366) {
+      guard++;
+      dateSet.add(
+        `${cur.getFullYear()}-${pad2(cur.getMonth() + 1)}-${pad2(cur.getDate())}`
+      );
+      cur.setDate(cur.getDate() + 1);
+    }
+  }
+  return Array.from(dateSet).sort();
+}
+
+export function compressDatesToHolidayRanges(dates: string[]): HolidayRange[] {
+  const sorted = Array.from(new Set(dates.filter(Boolean))).sort();
+  if (sorted.length === 0) return [];
+
+  const ranges: HolidayRange[] = [];
+  let rangeStart = sorted[0];
+  let prev = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const curr = sorted[i];
+    const prevDate = new Date(`${prev}T00:00:00`);
+    prevDate.setDate(prevDate.getDate() + 1);
+    const nextExpected = `${prevDate.getFullYear()}-${pad2(
+      prevDate.getMonth() + 1
+    )}-${pad2(prevDate.getDate())}`;
+
+    if (curr === nextExpected) {
+      prev = curr;
+    } else {
+      ranges.push({
+        id: `hol-${rangeStart}-${prev}`,
+        startDate: rangeStart,
+        endDate: prev,
+      });
+      rangeStart = curr;
+      prev = curr;
+    }
+  }
+
+  ranges.push({
+    id: `hol-${rangeStart}-${prev}`,
+    startDate: rangeStart,
+    endDate: prev,
+  });
+
+  return ranges;
+}
+
+export function countRangeDays(startIso: string, endIso: string): number {
+  const s = new Date(`${startIso}T00:00:00`);
+  const e = new Date(`${(endIso || startIso)}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 1;
+  const diff = Math.round(Math.abs(e.getTime() - s.getTime()) / 86400000);
+  return diff + 1;
 }
 
 function getWorkingDates(config: ReportConfig): WorkingDayEntry[] {
@@ -186,7 +283,13 @@ function getWorkingDates(config: ReportConfig): WorkingDayEntry[] {
     return result;
   }
 
-  const holidaySet = new Set(config.holidays);
+  const holidayDates =
+    config.holidaysEnabled === false
+      ? []
+      : Array.isArray(config.holidayRanges)
+        ? expandHolidayRangesToDates(config.holidayRanges)
+        : config.holidays || [];
+  const holidaySet = new Set(holidayDates);
   const overrideMap = new Map(
     (config.dateOverrides || []).map((o) => [o.dateIso, o])
   );
@@ -210,6 +313,7 @@ function getWorkingDates(config: ReportConfig): WorkingDayEntry[] {
         start: override.start,
         end: override.end,
         note: override.note || '',
+        isOverride: true,
       });
     } else {
       const sched = config.schedules[dow];
@@ -220,6 +324,7 @@ function getWorkingDates(config: ReportConfig): WorkingDayEntry[] {
           start: sched.start,
           end: sched.end,
           note: '',
+          isOverride: false,
         });
       }
     }
@@ -391,7 +496,12 @@ export function generateBatchReports(
         ? (config.workShifts || []).find((s) => s.id === teacher.customShiftId)
         : undefined;
 
-    const rows: AttendanceRow[] = workingDates.map((entry) => {
+    const teacherDaySet = new Set(getTeacherWorkDays(teacher, config));
+    const teacherDates = workingDates.filter(
+      (entry) => entry.isOverride || teacherDaySet.has(entry.dayOfWeek)
+    );
+
+    const rows: AttendanceRow[] = teacherDates.map((entry) => {
       const shiftStart = customShift ? customShift.start : entry.start;
       const shiftEnd = customShift ? customShift.end : entry.end;
       const startSec = parseTimeToSeconds(shiftStart) ?? 7 * 3600;
@@ -475,7 +585,12 @@ export function regenerateSingleReport(
     (r) => r.teacher.id !== teacher.id
   );
 
-  const rows: AttendanceRow[] = workingDates.map((entry) => {
+  const teacherDaySet = new Set(getTeacherWorkDays(teacher, config));
+  const teacherDates = workingDates.filter(
+    (entry) => entry.isOverride || teacherDaySet.has(entry.dayOfWeek)
+  );
+
+  const rows: AttendanceRow[] = teacherDates.map((entry) => {
     const shiftStart = customShift ? customShift.start : entry.start;
     const shiftEnd = customShift ? customShift.end : entry.end;
     const startSec = parseTimeToSeconds(shiftStart) ?? 7 * 3600;
@@ -583,6 +698,10 @@ export function createInstitutionWorkspace(
   const config: ReportConfig = {
     ...baseCfg,
     schedules: { ...baseCfg.schedules },
+    holidaysEnabled: baseCfg.holidaysEnabled ?? true,
+    holidayRanges: (
+      baseCfg.holidayRanges ?? compressDatesToHolidayRanges(baseCfg.holidays || [])
+    ).map((r) => ({ ...r })),
     holidays: [...baseCfg.holidays],
     workShifts: [...(baseCfg.workShifts || DEFAULT_WORK_SHIFTS)],
     dateOverrides: [...(baseCfg.dateOverrides || [])],

@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { Calendar, Plus, Trash2, X, Clock } from 'lucide-react';
-import { ReportConfig, WorkShift } from '../types/attendance';
+import { HolidayRange, ReportConfig, WorkShift } from '../types/attendance';
 import {
+  compressDatesToHolidayRanges,
+  countRangeDays,
+  expandHolidayRangesToDates,
   formatDateIndo,
   pad2,
   parseTimeToSeconds,
@@ -51,7 +54,8 @@ export const ScheduleSettings: React.FC<ScheduleSettingsProps> = ({
   onChangeConfig,
   onApplyAndRegenerate,
 }) => {
-  const [newHoliday, setNewHoliday] = useState('');
+  const [holidayStart, setHolidayStart] = useState('');
+  const [holidayEnd, setHolidayEnd] = useState('');
   const [quickYear, setQuickYear] = useState(
     Number(config.startDate.slice(0, 4)) || 2026
   );
@@ -66,6 +70,12 @@ export const ScheduleSettings: React.FC<ScheduleSettingsProps> = ({
   const [overrideStart, setOverrideStart] = useState('07:00');
   const [overrideEnd, setOverrideEnd] = useState('16:00');
   const [overrideNote, setOverrideNote] = useState('');
+
+  const holidaysEnabled = config.holidaysEnabled !== false;
+  const holidayRanges: HolidayRange[] = Array.isArray(config.holidayRanges)
+    ? config.holidayRanges
+    : compressDatesToHolidayRanges(config.holidays || []);
+  const expandedHolidayDates = expandHolidayRangesToDates(holidayRanges);
 
   const selectMonthPreset = (monthIdx: number) => {
     const start = `${quickYear}-${pad2(monthIdx + 1)}-01`;
@@ -89,19 +99,65 @@ export const ScheduleSettings: React.FC<ScheduleSettingsProps> = ({
     });
   };
 
-  const addHoliday = () => {
-    if (!newHoliday || config.holidays.includes(newHoliday)) return;
+  const toggleHolidaysEnabled = (enabled: boolean) => {
     onChangeConfig({
       ...config,
-      holidays: [...config.holidays, newHoliday].sort(),
+      holidaysEnabled: enabled,
+      holidayRanges,
+      holidays: expandedHolidayDates,
     });
-    setNewHoliday('');
   };
 
-  const removeHoliday = (iso: string) => {
+  const addHolidayRange = () => {
+    if (!holidayStart) return;
+    const rawEnd = holidayEnd || holidayStart;
+    const [startDate, endDate] =
+      holidayStart <= rawEnd
+        ? [holidayStart, rawEnd]
+        : [rawEnd, holidayStart];
+
+    const duplicate = holidayRanges.some(
+      (r) => r.startDate === startDate && r.endDate === endDate
+    );
+    if (duplicate) {
+      setHolidayStart('');
+      setHolidayEnd('');
+      return;
+    }
+
+    const nextRanges: HolidayRange[] = [
+      ...holidayRanges,
+      {
+        id: `hol-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        startDate,
+        endDate,
+      },
+    ].sort((a, b) => a.startDate.localeCompare(b.startDate));
+
     onChangeConfig({
       ...config,
-      holidays: config.holidays.filter((h) => h !== iso),
+      holidaysEnabled: true,
+      holidayRanges: nextRanges,
+      holidays: expandHolidayRangesToDates(nextRanges),
+    });
+    setHolidayStart('');
+    setHolidayEnd('');
+  };
+
+  const removeHolidayRange = (id: string) => {
+    const nextRanges = holidayRanges.filter((r) => r.id !== id);
+    onChangeConfig({
+      ...config,
+      holidayRanges: nextRanges,
+      holidays: expandHolidayRangesToDates(nextRanges),
+    });
+  };
+
+  const clearAllHolidays = () => {
+    onChangeConfig({
+      ...config,
+      holidayRanges: [],
+      holidays: [],
     });
   };
 
@@ -285,63 +341,140 @@ export const ScheduleSettings: React.FC<ScheduleSettingsProps> = ({
           </div>
         </div>
 
-        {/* Holidays */}
+        {/* Holidays (Optional Date Range) */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Hari Libur / Tanggal Merah
-            </h2>
-            <span className="text-xs text-slate-500">
-              {config.holidays.length} tanggal dikecualikan
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <input
-                type="date"
-                value={newHoliday}
-                onChange={(e) => setNewHoliday(e.target.value)}
-                className="w-full text-sm font-mono-tabular px-3 py-1.5 border border-slate-300 rounded-md"
-              />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">
+                Hari Libur / Tanggal Merah (Opsional)
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {holidaysEnabled
+                  ? expandedHolidayDates.length > 0
+                    ? `${expandedHolidayDates.length} tanggal dikecualikan dari jadwal kerja`
+                    : 'Opsional — biarkan kosong jika tidak ada hari libur tambahan'
+                  : 'Nonaktif — semua hari kerja aktif dihitung masuk'}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={addHoliday}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-800 rounded-md hover:bg-slate-900 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Tambah Libur
-            </button>
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={holidaysEnabled}
+                onChange={(e) => toggleHolidaysEnabled(e.target.checked)}
+                className="rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+              <span>Aktifkan</span>
+            </label>
           </div>
 
-          <div className="border border-slate-200 rounded-md divide-y divide-slate-100 max-h-44 overflow-y-auto">
-            {config.holidays.length === 0 ? (
-              <div className="p-3 text-xs text-slate-500 text-center">
-                Belum ada hari libur tambahan (hanya hari Minggu yang libur).
-              </div>
-            ) : (
-              config.holidays.map((iso) => (
-                <div
-                  key={iso}
-                  className="flex items-center justify-between px-3 py-1.5 text-xs"
-                >
-                  <div className="flex items-center gap-2 font-mono-tabular text-slate-700">
-                    <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{formatDateIndo(iso)}</span>
-                  </div>
+          {holidaysEnabled ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Dari Tanggal
+                  </label>
+                  <input
+                    type="date"
+                    value={holidayStart}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setHolidayStart(val);
+                      if (holidayEnd && val && holidayEnd < val) {
+                        setHolidayEnd(val);
+                      }
+                    }}
+                    className="w-full text-xs font-mono-tabular px-2.5 py-1.5 border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div className="sm:col-span-4">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Sampai Tanggal (opsional)
+                  </label>
+                  <input
+                    type="date"
+                    value={holidayEnd}
+                    min={holidayStart || undefined}
+                    onChange={(e) => setHolidayEnd(e.target.value)}
+                    className="w-full text-xs font-mono-tabular px-2.5 py-1.5 border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div className="sm:col-span-4">
                   <button
                     type="button"
-                    onClick={() => removeHoliday(iso)}
-                    className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer"
-                    title="Hapus tanggal libur"
+                    disabled={!holidayStart}
+                    onClick={addHolidayRange}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-800 rounded-md hover:bg-slate-900 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah Libur
                   </button>
                 </div>
-              ))
-            )}
-          </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-md divide-y divide-slate-100 max-h-40 overflow-y-auto">
+                {holidayRanges.length === 0 ? (
+                  <div className="p-3 text-xs text-slate-500 text-center">
+                    Tidak ada hari libur tambahan (hanya hari nonaktif seperti Minggu yang libur).
+                  </div>
+                ) : (
+                  holidayRanges.map((range) => {
+                    const isSingle =
+                      !range.endDate || range.startDate === range.endDate;
+                    const daysCount = countRangeDays(
+                      range.startDate,
+                      range.endDate
+                    );
+                    return (
+                      <div
+                        key={range.id}
+                        className="flex items-center justify-between px-3 py-1.5 text-xs"
+                      >
+                        <div className="flex items-center gap-2 font-mono-tabular text-slate-700 min-w-0">
+                          <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span className="truncate">
+                            {isSingle
+                              ? formatDateIndo(range.startDate)
+                              : `${formatDateIndo(range.startDate)} s/d ${formatDateIndo(
+                                  range.endDate
+                                )}`}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-sans shrink-0">
+                            · {daysCount} hari
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => removeHolidayRange(range.id)}
+                          className="text-slate-400 hover:text-rose-600 p-0.5 cursor-pointer shrink-0"
+                          title="Hapus rentang hari libur"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {holidayRanges.length > 0 && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={clearAllHolidays}
+                    className="text-xs text-slate-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    Kosongkan semua libur
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="border border-dashed border-slate-200 rounded-md p-4 text-xs text-slate-500 text-center">
+              Pengaturan hari libur tambahan sedang dinonaktifkan. Centang{' '}
+              <span className="font-medium text-slate-700">Aktifkan</span> di atas jika ingin mengecualikan tanggal libur tertentu.
+            </div>
+          )}
         </div>
       </div>
 

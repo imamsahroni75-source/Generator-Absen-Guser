@@ -11,6 +11,7 @@ interface ReportSheetProps {
   config: ReportConfig;
   interactive?: boolean;
   onUpdateRow?: (teacherId: string, dateIso: string, updated: AttendanceRow) => void;
+  onDeleteRow?: (teacherId: string, dateIso: string) => void;
 }
 
 export const ReportSheet: React.FC<ReportSheetProps> = ({
@@ -18,6 +19,7 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
   config,
   interactive = false,
   onUpdateRow,
+  onDeleteRow,
 }) => {
   const [editingDate, setEditingDate] = useState<string | null>(null);
   const [draftJadwal, setDraftJadwal] = useState('');
@@ -216,6 +218,19 @@ export const ReportSheet: React.FC<ReportSheetProps> = ({
                       >
                         OK
                       </button>
+                      {onDeleteRow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteRow(teacher.id, row.dateIso);
+                            setEditingDate(null);
+                          }}
+                          title="Hapus tanggal ini dari jadwal guru (tidak dihitung alpha/TM)"
+                          className="px-1 py-0.5 text-[9.5px] font-semibold bg-slate-200 text-slate-700 hover:bg-rose-100 hover:text-rose-700 rounded-xs shrink-0 cursor-pointer"
+                        >
+                          Off
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

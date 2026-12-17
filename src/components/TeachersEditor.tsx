@@ -1,10 +1,30 @@
 import React, { useState } from 'react';
 import { Plus, Trash2, ClipboardPaste, Check } from 'lucide-react';
-import { ArrivalStyle, TeacherProfile, WorkShift } from '../types/attendance';
+import {
+  ArrivalStyle,
+  ReportConfig,
+  TeacherProfile,
+  WorkShift,
+} from '../types/attendance';
+import {
+  getInstitutionEnabledDays,
+  getTeacherWorkDays,
+} from '../utils/attendanceGenerator';
+
+const SHORT_DAYS: { dow: number; label: string; title: string }[] = [
+  { dow: 1, label: 'Sn', title: 'Senin' },
+  { dow: 2, label: 'Sl', title: 'Selasa' },
+  { dow: 3, label: 'Rb', title: 'Rabu' },
+  { dow: 4, label: 'Km', title: 'Kamis' },
+  { dow: 5, label: 'Jm', title: 'Jumat' },
+  { dow: 6, label: 'Sb', title: 'Sabtu' },
+  { dow: 0, label: 'Mg', title: 'Minggu' },
+];
 
 interface TeachersEditorProps {
   teachers: TeacherProfile[];
   workShifts: WorkShift[];
+  config: ReportConfig;
   onChangeTeachers: (next: TeacherProfile[]) => void;
   onRegenerateAll: () => void;
 }
@@ -12,6 +32,7 @@ interface TeachersEditorProps {
 export const TeachersEditor: React.FC<TeachersEditorProps> = ({
   teachers,
   workShifts,
+  config,
   onChangeTeachers,
   onRegenerateAll,
 }) => {
@@ -22,6 +43,11 @@ export const TeachersEditor: React.FC<TeachersEditorProps> = ({
   );
   const [appliedBanner, setAppliedBanner] = useState(false);
 
+  const enabledInstitutionDays = getInstitutionEnabledDays(config);
+  const visibleDays = SHORT_DAYS.filter((d) =>
+    enabledInstitutionDays.includes(d.dow)
+  );
+
   const updateTeacher = (
     id: string,
     field: keyof TeacherProfile,
@@ -29,6 +55,27 @@ export const TeachersEditor: React.FC<TeachersEditorProps> = ({
   ) => {
     onChangeTeachers(
       teachers.map((t) => (t.id === id ? { ...t, [field]: value } : t))
+    );
+  };
+
+  const toggleTeacherDay = (teacher: TeacherProfile, dow: number) => {
+    const current = getTeacherWorkDays(teacher, config);
+    const has = current.includes(dow);
+    if (has && current.length <= 1) return; // keep at least 1 active day
+
+    const nextDays = has
+      ? current.filter((d) => d !== dow)
+      : [...current, dow];
+    const isFull =
+      nextDays.length === enabledInstitutionDays.length &&
+      enabledInstitutionDays.every((d) => nextDays.includes(d));
+
+    onChangeTeachers(
+      teachers.map((t) =>
+        t.id === teacher.id
+          ? { ...t, workDays: isFull ? undefined : nextDays }
+          : t
+      )
     );
   };
 
@@ -102,14 +149,14 @@ export const TeachersEditor: React.FC<TeachersEditorProps> = ({
   };
 
   return (
-    <div className="max-w-6xl mx-auto px-6 py-6 space-y-6">
+    <div className="max-w-7xl mx-auto px-6 py-6 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-5">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">
             Daftar Guru ({teachers.length} Orang)
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Ubah nama, No. AC, jabatan, atau pola kedatangan tiap guru. Setiap entri tanggal akan dibuatkan menit dan detik yang berbeda secara alami.
+            Atur nama, jabatan, jam kerja, dan hari masuk per guru. Untuk guru yang tidak penuh 1 minggu, matikan hari liburnya pada kolom Hari Masuk agar tidak dihitung alpha (TM).
           </p>
         </div>
 
@@ -217,14 +264,19 @@ export const TeachersEditor: React.FC<TeachersEditorProps> = ({
                 <th className="py-2.5 px-3 w-24">No. AC</th>
                 <th className="py-2.5 px-3 min-w-[210px]">Nama Guru</th>
                 <th className="py-2.5 px-3 min-w-[200px]">Departemen</th>
-                <th className="py-2.5 px-3 min-w-[160px]">Jabatan</th>
-                <th className="py-2.5 px-3 w-44">Jam Kerja</th>
-                <th className="py-2.5 px-3 w-48">Kebiasaan Jam Masuk</th>
+                <th className="py-2.5 px-3 min-w-[140px]">Jabatan</th>
+                <th className="py-2.5 px-3 min-w-[180px]">Hari Masuk (Non-Full)</th>
+                <th className="py-2.5 px-3 w-40">Jam Kerja</th>
+                <th className="py-2.5 px-3 w-44">Kebiasaan Jam Masuk</th>
                 <th className="py-2.5 px-3 w-14 text-center">Hapus</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-sm">
-              {teachers.map((t, index) => (
+              {teachers.map((t, index) => {
+                const activeDays = getTeacherWorkDays(t, config);
+                const isFullWeek =
+                  activeDays.length === enabledInstitutionDays.length;
+                return (
                 <tr key={t.id} className="hover:bg-slate-50/70">
                   <td className="py-2 px-3 text-center text-xs text-slate-500 font-mono-tabular">
                     {index + 1}
@@ -264,6 +316,37 @@ export const TeachersEditor: React.FC<TeachersEditorProps> = ({
                       }
                       className="w-full text-sm px-2 py-1 border border-slate-200 rounded focus:outline-none focus:border-teal-700"
                     />
+                  </td>
+                  <td className="py-2 px-3">
+                    <div className="flex items-center gap-1">
+                      {visibleDays.map((day) => {
+                        const checked = activeDays.includes(day.dow);
+                        return (
+                          <button
+                            key={day.dow}
+                            type="button"
+                            onClick={() => toggleTeacherDay(t, day.dow)}
+                            title={`${day.title} — ${
+                              checked
+                                ? 'Hari masuk (klik untuk nonaktifkan)'
+                                : 'Bukan jadwal guru (tidak dihitung alpha)'
+                            }`}
+                            className={`w-6 h-6 text-[10px] font-semibold rounded border transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white text-slate-400 border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            {day.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      {isFullWeek
+                        ? `Full (${activeDays.length} hr/mgg)`
+                        : `${activeDays.length} hr/mgg · non-alpha`}
+                    </div>
                   </td>
                   <td className="py-2 px-3">
                     <select
@@ -310,7 +393,8 @@ export const TeachersEditor: React.FC<TeachersEditorProps> = ({
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

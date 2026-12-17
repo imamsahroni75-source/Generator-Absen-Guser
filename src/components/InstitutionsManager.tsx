@@ -87,6 +87,8 @@ export const InstitutionsManager: React.FC<InstitutionsManagerProps> = ({
     const clonedConfig = {
       ...inst.config,
       schedules: { ...inst.config.schedules },
+      holidaysEnabled: inst.config.holidaysEnabled ?? true,
+      holidayRanges: (inst.config.holidayRanges || []).map((r) => ({ ...r })),
       holidays: [...inst.config.holidays],
       workShifts: [...(inst.config.workShifts || [])],
       dateOverrides: [...(inst.config.dateOverrides || [])],

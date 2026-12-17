@@ -24,9 +24,13 @@ import {
   DEFAULT_CONFIG,
   DEFAULT_TEACHERS,
   DEFAULT_WORK_SHIFTS,
+  compressDatesToHolidayRanges,
+  expandHolidayRangesToDates,
   formatDurationDots,
   formatPeriodLabel,
   generateBatchReports,
+  getInstitutionEnabledDays,
+  getTeacherWorkDays,
   pad2,
   parseTimeToSeconds,
   regenerateSingleReport,
@@ -37,6 +41,16 @@ import { exportReportsToPdf } from './utils/pdfExport';
 
 type ActiveTab = 'preview' | 'teachers' | 'settings' | 'institutions';
 
+const PREVIEW_DAYS: { dow: number; label: string; full: string }[] = [
+  { dow: 1, label: 'Sen', full: 'Senin' },
+  { dow: 2, label: 'Sel', full: 'Selasa' },
+  { dow: 3, label: 'Rab', full: 'Rabu' },
+  { dow: 4, label: 'Kam', full: 'Kamis' },
+  { dow: 5, label: 'Jum', full: 'Jumat' },
+  { dow: 6, label: 'Sab', full: 'Sabtu' },
+  { dow: 0, label: 'Min', full: 'Minggu' },
+];
+
 const STORAGE_KEY_INSTITUTIONS = 'rekap_hadir_institutions_v1';
 const STORAGE_KEY_ACTIVE_INST = 'rekap_hadir_active_inst_v1';
 const LEGACY_KEY_TEACHERS = 'rekap_hadir_teachers_v1';
@@ -44,9 +58,17 @@ const LEGACY_KEY_CONFIG = 'rekap_hadir_config_v1';
 
 function normalizeConfig(parsed?: Partial<ReportConfig> | null): ReportConfig {
   if (!parsed) return DEFAULT_CONFIG;
+  const holidayRanges = Array.isArray(parsed.holidayRanges)
+    ? parsed.holidayRanges
+    : compressDatesToHolidayRanges(
+        Array.isArray(parsed.holidays) ? parsed.holidays : DEFAULT_CONFIG.holidays
+      );
   return {
     ...DEFAULT_CONFIG,
     ...parsed,
+    holidaysEnabled: parsed.holidaysEnabled !== false,
+    holidayRanges,
+    holidays: expandHolidayRangesToDates(holidayRanges),
     showExcelGrid: (parsed as { _cleanLayoutV2?: boolean })._cleanLayoutV2
       ? Boolean(parsed.showExcelGrid)
       : false,
@@ -268,10 +290,49 @@ export default function App() {
   };
 
   const handleChangeTeachers = (nextTeachers: TeacherProfile[]) => {
-    updateActiveInstitution((inst) => ({
-      ...inst,
-      teachers: nextTeachers,
-    }));
+    updateActiveInstitution((inst) => {
+      const prevMap = new Map(inst.teachers.map((t) => [t.id, t]));
+      const nextReports = nextTeachers.map((t) => {
+        const prevT = prevMap.get(t.id);
+        const existingRep = inst.reports.find((r) => r.teacher.id === t.id);
+        const workDaysChanged =
+          JSON.stringify(prevT?.workDays || null) !==
+          JSON.stringify(t.workDays || null);
+        const shiftChanged =
+          (prevT?.customShiftId || 'weekday') !== (t.customShiftId || 'weekday');
+
+        if (!existingRep || workDaysChanged || shiftChanged) {
+          return regenerateSingleReport(t, inst.reports, inst.config);
+        }
+        return { ...existingRep, teacher: t };
+      });
+      return {
+        ...inst,
+        teachers: nextTeachers,
+        reports: nextReports,
+      };
+    });
+  };
+
+  const handleToggleTeacherWorkDay = (teacher: TeacherProfile, dow: number) => {
+    const enabled = getInstitutionEnabledDays(config);
+    const current = getTeacherWorkDays(teacher, config);
+    const has = current.includes(dow);
+    if (has && current.length <= 1) return;
+
+    const nextDays = has
+      ? current.filter((d) => d !== dow)
+      : [...current, dow];
+    const isFull =
+      nextDays.length === enabled.length &&
+      enabled.every((d) => nextDays.includes(d));
+
+    const nextTeachers = teachers.map((t) =>
+      t.id === teacher.id
+        ? { ...t, workDays: isFull ? undefined : nextDays }
+        : t
+    );
+    handleChangeTeachers(nextTeachers);
   };
 
   const handleChangeConfig = (nextConfig: ReportConfig) => {
@@ -313,6 +374,21 @@ export default function App() {
         const nextRows = rep.rows.map((row) =>
           row.dateIso === dateIso ? updatedRow : row
         );
+        return {
+          ...rep,
+          rows: nextRows,
+          summary: summarizeRows(nextRows),
+        };
+      }),
+    }));
+  };
+
+  const handleDeleteRow = (teacherId: string, dateIso: string) => {
+    updateActiveInstitution((inst) => ({
+      ...inst,
+      reports: inst.reports.map((rep) => {
+        if (rep.teacher.id !== teacherId) return rep;
+        const nextRows = rep.rows.filter((row) => row.dateIso !== dateIso);
         return {
           ...rep,
           rows: nextRows,
@@ -781,9 +857,58 @@ export default function App() {
                 </div>
               )}
 
+              {/* Per-Teacher Active Weekdays Bar (for non-full-week teachers without Alpha/TM) */}
+              {activeReport && (
+                <div className="max-w-[794px] mx-auto mb-3 bg-white border border-slate-200 rounded-md px-3.5 py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-medium text-slate-700">
+                      Hari Masuk Guru Ini:
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {PREVIEW_DAYS.filter((d) =>
+                        getInstitutionEnabledDays(config).includes(d.dow)
+                      ).map((day) => {
+                        const activeDays = getTeacherWorkDays(
+                          activeReport.teacher,
+                          config
+                        );
+                        const checked = activeDays.includes(day.dow);
+                        return (
+                          <button
+                            key={day.dow}
+                            type="button"
+                            onClick={() =>
+                              handleToggleTeacherWorkDay(
+                                activeReport.teacher,
+                                day.dow
+                              )
+                            }
+                            title={`${day.full} — ${
+                              checked
+                                ? 'Masuk (klik untuk nonaktifkan)'
+                                : 'Bukan jadwal guru (tidak dihitung alpha)'
+                            }`}
+                            className={`px-2 py-0.5 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white text-slate-400 border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            {day.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    Hari nonaktif tidak dihitung alpha (TM = 0)
+                  </span>
+                </div>
+              )}
+
               {/* Helper notice */}
               <div className="max-w-[794px] mx-auto mb-3 text-xs text-slate-500">
-                Klik baris tanggal mana saja pada tabel untuk menyesuaikan jadwal kerja, jam masuk, jam pulang, OT, TM, atau keterangan secara manual.
+                Klik baris tanggal mana saja pada tabel untuk ubah jam, keterangan, atau klik <span className="font-medium text-slate-700">Off</span> untuk menghapus tanggal di luar jadwal tanpa dihitung alpha.
               </div>
 
               {/* Exact Report Sheet Preview */}
@@ -794,6 +919,7 @@ export default function App() {
                     config={config}
                     interactive={true}
                     onUpdateRow={handleUpdateRow}
+                    onDeleteRow={handleDeleteRow}
                   />
                 </div>
               )}
@@ -806,6 +932,7 @@ export default function App() {
             key={activeInstitution.id}
             teachers={teachers}
             workShifts={config.workShifts || []}
+            config={config}
             onChangeTeachers={handleChangeTeachers}
             onRegenerateAll={() => {
               handleRegenerateAll();

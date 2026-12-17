@@ -28,6 +28,7 @@ export interface TeacherProfile {
   jabatan: string;
   arrivalStyle: ArrivalStyle;
   customShiftId?: string; // 'weekday' | WorkShift.id
+  workDays?: number[]; // optional subset of 0..6 (Sun..Sat); undefined = follow full institution schedule
 }
 
 export interface SignatureConfig {
@@ -41,9 +42,17 @@ export interface SignatureConfig {
   rightNip: string;
 }
 
+export interface HolidayRange {
+  id: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string;   // YYYY-MM-DD
+}
+
 export interface ReportConfig {
   startDate: string; // YYYY-MM-DD
   endDate: string;   // YYYY-MM-DD
+  holidaysEnabled?: boolean;
+  holidayRanges?: HolidayRange[];
   holidays: string[]; // YYYY-MM-DD[]
   schedules: Record<number, WeekdaySchedule>; // 0=Sun..6=Sat
   workShifts: WorkShift[];
