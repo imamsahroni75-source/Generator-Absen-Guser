@@ -3,10 +3,12 @@ import {
   Building2,
   Copy,
   Download,
+  Pencil,
   Plus,
   Trash2,
   Upload,
   Check,
+  X,
 } from 'lucide-react';
 import { InstitutionWorkspace } from '../types/attendance';
 import {
@@ -20,7 +22,7 @@ interface InstitutionsManagerProps {
   activeInstitutionId: string;
   onSelectInstitution: (id: string, goToPreview?: boolean) => void;
   onAddInstitution: (inst: InstitutionWorkspace) => void;
-  onRenameInstitution: (id: string, nextName: string) => void;
+  onRenameInstitution: (id: string, nextName: string, syncDetails?: boolean) => void;
   onDeleteInstitution: (id: string) => void;
 }
 
@@ -49,7 +51,30 @@ export const InstitutionsManager: React.FC<InstitutionsManagerProps> = ({
   const [leftNip, setLeftNip] = useState('NIP. -');
   const [copyScheduleFromActive, setCopyScheduleFromActive] = useState(true);
   const [importError, setImportError] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState('');
+  const [syncOnRename, setSyncOnRename] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const startRename = (inst: InstitutionWorkspace) => {
+    setEditingId(inst.id);
+    setEditingName(inst.name);
+    setSyncOnRename(true);
+  };
+
+  const cancelRename = () => {
+    setEditingId(null);
+    setEditingName('');
+  };
+
+  const commitRename = () => {
+    if (!editingId) return;
+    const trimmed = editingName.trim();
+    if (!trimmed) return;
+    onRenameInstitution(editingId, trimmed, syncOnRename);
+    setEditingId(null);
+    setEditingName('');
+  };
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -409,25 +434,90 @@ export const InstitutionsManager: React.FC<InstitutionsManagerProps> = ({
                     className={isActive ? 'bg-teal-50/50' : 'hover:bg-slate-50/70'}
                   >
                     <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex items-start gap-2.5">
                         <Building2
-                          className={`w-4 h-4 shrink-0 ${
+                          className={`w-4 h-4 shrink-0 mt-1 ${
                             isActive ? 'text-teal-700' : 'text-slate-400'
                           }`}
                         />
                         <div className="min-w-0 flex-1">
-                          <input
-                            type="text"
-                            value={inst.name}
-                            onChange={(e) =>
-                              onRenameInstitution(inst.id, e.target.value)
-                            }
-                            aria-label="Nama lembaga"
-                            className="w-full font-semibold text-slate-900 bg-transparent border border-transparent hover:border-slate-300 focus:border-teal-700 focus:bg-white rounded px-1.5 py-0.5 focus:outline-none"
-                          />
-                          <div className="text-xs text-slate-500 px-1.5">
-                            {isActive ? 'Sedang aktif digunakan' : 'Klik Buka untuk mengelola'}
-                          </div>
+                          {editingId === inst.id ? (
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  value={editingName}
+                                  onChange={(e) => setEditingName(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      commitRename();
+                                    } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      cancelRename();
+                                    }
+                                  }}
+                                  placeholder="Masukkan nama lembaga"
+                                  aria-label="Edit nama lembaga"
+                                  className="flex-1 min-w-[180px] text-sm font-semibold text-slate-900 bg-white border border-teal-600 rounded-md px-2.5 py-1 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!editingName.trim()}
+                                  onClick={commitRename}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                  Simpan
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={cancelRename}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                  Batal
+                                </button>
+                              </div>
+                              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                                <input
+                                  type="checkbox"
+                                  checked={syncOnRename}
+                                  onChange={(e) =>
+                                    setSyncOnRename(e.target.checked)
+                                  }
+                                  className="rounded border-slate-300 text-teal-700"
+                                />
+                                <span>
+                                  Samakan juga departemen guru & jabatan tanda tangan
+                                </span>
+                              </label>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-semibold text-slate-900 truncate">
+                                  {inst.name}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => startRename(inst)}
+                                  title="Edit nama lembaga"
+                                  aria-label={`Edit nama ${inst.name}`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-slate-500 hover:text-teal-800 hover:bg-teal-50 rounded transition-colors shrink-0 cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                {isActive
+                                  ? 'Sedang aktif digunakan'
+                                  : 'Klik Buka untuk mengelola'}
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     </td>
@@ -461,6 +551,14 @@ export const InstitutionsManager: React.FC<InstitutionsManagerProps> = ({
                         >
                           {isActive && <Check className="w-3.5 h-3.5" />}
                           {isActive ? 'Buka Laporan' : 'Pilih & Buka'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startRename(inst)}
+                          title="Edit nama lembaga"
+                          className="p-1.5 text-slate-500 hover:text-teal-800 border border-slate-200 rounded-md hover:bg-teal-50 cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"

@@ -8,6 +8,9 @@ import {
   Clock,
   Plus,
   Building2,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import { ReportSheet } from './components/ReportSheet';
 import { TeachersEditor } from './components/TeachersEditor';
@@ -186,6 +189,8 @@ export default function App() {
   const [quickAddStart, setQuickAddStart] = useState('07:00');
   const [quickAddEnd, setQuickAddEnd] = useState('15:30');
   const [quickAddNote, setQuickAddNote] = useState('');
+  const [isRenamingSidebar, setIsRenamingSidebar] = useState(false);
+  const [sidebarRenameDraft, setSidebarRenameDraft] = useState('');
 
   useEffect(() => {
     try {
@@ -265,16 +270,63 @@ export default function App() {
     setActiveTab('teachers');
   };
 
-  const handleRenameInstitution = (id: string, nextName: string) => {
+  const handleRenameInstitution = (
+    id: string,
+    nextName: string,
+    syncDetails = true
+  ) => {
+    const trimmed = nextName.trim();
+    if (!trimmed) return;
+
     setInstitutions((prev) =>
       prev.map((inst) => {
         if (inst.id !== id) return inst;
-        const nextTeachers = inst.teachers.map((t) =>
-          t.departemen === inst.name ? { ...t, departemen: nextName } : t
-        );
-        return { ...inst, name: nextName, teachers: nextTeachers };
+        const oldName = inst.name;
+        const nextTeachers = syncDetails
+          ? inst.teachers.map((t) =>
+              t.departemen === oldName ? { ...t, departemen: trimmed } : t
+            )
+          : inst.teachers;
+        const nextReports = syncDetails
+          ? inst.reports.map((rep) =>
+              rep.teacher.departemen === oldName
+                ? {
+                    ...rep,
+                    teacher: { ...rep.teacher, departemen: trimmed },
+                  }
+                : rep
+            )
+          : inst.reports;
+        const oldRole = inst.config.signature.rightRole;
+        const nextRole =
+          syncDetails && oldName && oldRole.includes(oldName)
+            ? oldRole.replace(oldName, trimmed)
+            : oldRole;
+
+        return {
+          ...inst,
+          name: trimmed,
+          teachers: nextTeachers,
+          reports: nextReports,
+          config: {
+            ...inst.config,
+            signature: {
+              ...inst.config.signature,
+              rightRole: nextRole,
+            },
+          },
+          updatedAt: new Date().toISOString(),
+        };
       })
     );
+  };
+
+  const commitSidebarRename = () => {
+    const trimmed = sidebarRenameDraft.trim();
+    if (!trimmed) return;
+    handleRenameInstitution(activeInstitution.id, trimmed, true);
+    setIsRenamingSidebar(false);
+    setSidebarRenameDraft('');
   };
 
   const handleDeleteInstitution = (id: string) => {
@@ -607,17 +659,75 @@ export default function App() {
                     + Kelola ({institutions.length})
                   </button>
                 </div>
-                <select
-                  value={activeInstitution.id}
-                  onChange={(e) => handleSelectInstitution(e.target.value)}
-                  className="w-full text-xs font-medium text-slate-900 px-2.5 py-2 border border-slate-300 rounded-md bg-white focus:outline-none focus:border-teal-700"
-                >
-                  {institutions.map((inst) => (
-                    <option key={inst.id} value={inst.id}>
-                      {inst.name} ({inst.teachers.length} Guru)
-                    </option>
-                  ))}
-                </select>
+                {isRenamingSidebar ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={sidebarRenameDraft}
+                      onChange={(e) => setSidebarRenameDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitSidebarRename();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setIsRenamingSidebar(false);
+                          setSidebarRenameDraft('');
+                        }
+                      }}
+                      placeholder="Nama lembaga baru"
+                      aria-label="Edit nama lembaga aktif"
+                      className="flex-1 min-w-0 text-xs font-medium text-slate-900 px-2.5 py-1.5 border border-teal-600 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                    />
+                    <button
+                      type="button"
+                      disabled={!sidebarRenameDraft.trim()}
+                      onClick={commitSidebarRename}
+                      title="Simpan nama lembaga"
+                      className="p-1.5 text-white bg-teal-700 hover:bg-teal-800 rounded-md disabled:opacity-40 cursor-pointer shrink-0"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsRenamingSidebar(false);
+                        setSidebarRenameDraft('');
+                      }}
+                      title="Batal"
+                      className="p-1.5 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-md cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={activeInstitution.id}
+                      onChange={(e) => handleSelectInstitution(e.target.value)}
+                      className="flex-1 min-w-0 text-xs font-medium text-slate-900 px-2.5 py-2 border border-slate-300 rounded-md bg-white focus:outline-none focus:border-teal-700"
+                    >
+                      {institutions.map((inst) => (
+                        <option key={inst.id} value={inst.id}>
+                          {inst.name} ({inst.teachers.length} Guru)
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSidebarRenameDraft(activeInstitution.name);
+                        setIsRenamingSidebar(true);
+                      }}
+                      title="Edit nama lembaga aktif"
+                      aria-label="Edit nama lembaga aktif"
+                      className="p-2 text-slate-500 hover:text-teal-800 bg-white border border-slate-300 hover:border-teal-400 hover:bg-teal-50 rounded-md transition-colors cursor-pointer shrink-0"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
